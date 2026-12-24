@@ -55,10 +55,11 @@ public class MediaLibrarySessionCallback implements MediaLibraryService.MediaLib
     private static final String MEDIA_ID_EPISODES = "episodes";
     private static final String MEDIA_ID_SUBSCRIPTIONS = "subscriptions";
     private static final String MEDIA_ID_CONTINUE_LISTENING = "continue_listening";
+    private static final String MEDIA_ID_INBOX = "inbox";
     private static final int CONTINUE_LISTENING_NUM_EPISODES = 8;
     private static final ImmutableList<String> BROWSABLE_MEDIA_IDS = ImmutableList.of(
             MEDIA_ID_ROOT, MEDIA_ID_QUEUE, MEDIA_ID_DOWNLOADS, MEDIA_ID_EPISODES,
-            MEDIA_ID_SUBSCRIPTIONS, MEDIA_ID_CONTINUE_LISTENING);
+            MEDIA_ID_SUBSCRIPTIONS, MEDIA_ID_CONTINUE_LISTENING, MEDIA_ID_INBOX);
 
     protected static final SessionCommand SESSION_COMMAND_REWIND
             = new SessionCommand("rewind", Bundle.EMPTY);
@@ -78,6 +79,12 @@ public class MediaLibrarySessionCallback implements MediaLibraryService.MediaLib
             = new SessionCommand("disable_sleep_timer", Bundle.EMPTY);
     public static final SessionCommand SESSION_COMMAND_EXTEND_SLEEP_TIMER
             = new SessionCommand("extend_sleep_timer", Bundle.EMPTY);
+    protected static final SessionCommand SESSION_COMMAND_MARK_PLAYED
+            = new SessionCommand("mark_played", Bundle.EMPTY);
+    protected static final SessionCommand SESSION_COMMAND_REMOVE_FROM_QUEUE
+            = new SessionCommand("remove_from_queue", Bundle.EMPTY);
+    protected static final SessionCommand SESSION_COMMAND_TOGGLE_FAVORITE
+            = new SessionCommand("toggle_favorite", Bundle.EMPTY);
 
     private static final String EXTRA_VALUE = "value";
 
@@ -123,6 +130,9 @@ public class MediaLibrarySessionCallback implements MediaLibraryService.MediaLib
                 .add(SESSION_COMMAND_SET_SLEEP_TIMER)
                 .add(SESSION_COMMAND_DISABLE_SLEEP_TIMER)
                 .add(SESSION_COMMAND_EXTEND_SLEEP_TIMER)
+                .add(SESSION_COMMAND_MARK_PLAYED)
+                .add(SESSION_COMMAND_REMOVE_FROM_QUEUE)
+                .add(SESSION_COMMAND_TOGGLE_FAVORITE)
                 .build();
         Player.Commands playerCommands = new Player.Commands.Builder()
                 .addAllCommands()
@@ -143,6 +153,12 @@ public class MediaLibrarySessionCallback implements MediaLibraryService.MediaLib
     @UnstableApi
     public void refreshNotification(MediaLibraryService.MediaLibrarySession session) {
         session.setMediaButtonPreferences(buildCustomLayout());
+    }
+
+    public void notifyQueueChanged(MediaLibraryService.MediaLibrarySession session) {
+        session.notifyChildrenChanged(MEDIA_ID_QUEUE, Integer.MAX_VALUE, null);
+        session.notifyChildrenChanged(MEDIA_ID_CONTINUE_LISTENING, Integer.MAX_VALUE, null);
+        session.notifyChildrenChanged(MEDIA_ID_INBOX, Integer.MAX_VALUE, null);
     }
 
     @UnstableApi
@@ -196,7 +212,33 @@ public class MediaLibrarySessionCallback implements MediaLibraryService.MediaLib
                     .build());
         }
 
+        if (isAndroidAutoConnected()) {
+            buttons.add(new CommandButton.Builder(CommandButton.ICON_CHECK_CIRCLE_UNFILLED)
+                    .setSessionCommand(SESSION_COMMAND_MARK_PLAYED)
+                    .setDisplayName(context.getString(R.string.mark_as_played_label))
+                    .build());
+            buttons.add(new CommandButton.Builder(CommandButton.ICON_PLAYLIST_REMOVE)
+                    .setSessionCommand(SESSION_COMMAND_REMOVE_FROM_QUEUE)
+                    .setDisplayName(context.getString(R.string.remove_from_queue_label))
+                    .build());
+            boolean favorite = isCurrentEpisodeFavorite();
+            buttons.add(new CommandButton.Builder(
+                            favorite ? CommandButton.ICON_STAR_FILLED : CommandButton.ICON_STAR_UNFILLED)
+                    .setSessionCommand(SESSION_COMMAND_TOGGLE_FAVORITE)
+                    .setDisplayName(context.getString(
+                            favorite ? R.string.remove_from_favorite_label : R.string.add_to_favorite_label))
+                    .build());
+        }
+
         return buttons.build();
+    }
+
+    protected boolean isAndroidAutoConnected() {
+        return false;
+    }
+
+    protected boolean isCurrentEpisodeFavorite() {
+        return false;
     }
 
     @Override
@@ -433,12 +475,15 @@ public class MediaLibrarySessionCallback implements MediaLibraryService.MediaLib
 
         switch (parentId) {
             case MEDIA_ID_ROOT:
-                Single.fromCallable(() -> ImmutableList.of(
-                                createBrowsableMediaItem(MEDIA_ID_CONTINUE_LISTENING),
-                                createBrowsableMediaItem(MEDIA_ID_QUEUE),
-                                createBrowsableMediaItem(MEDIA_ID_DOWNLOADS),
-                                createBrowsableMediaItem(MEDIA_ID_EPISODES),
-                                createBrowsableMediaItem(MEDIA_ID_SUBSCRIPTIONS)))
+                Single.fromCallable(() -> {
+                    ImmutableList.Builder<MediaItem> tabs = ImmutableList.builder();
+                    for (String tab : UserPreferences.getAndroidAutoTabs()) {
+                        if (BROWSABLE_MEDIA_IDS.contains(tab) && !MEDIA_ID_ROOT.equals(tab)) {
+                            tabs.add(createBrowsableMediaItem(tab));
+                        }
+                    }
+                    return tabs.build();
+                })
                         .subscribeOn(Schedulers.io())
                         .subscribe(items -> future.set(LibraryResult.ofItemList(items, params)),
                                 future::setException);
@@ -485,6 +530,8 @@ public class MediaLibrarySessionCallback implements MediaLibraryService.MediaLib
                         case MEDIA_ID_EPISODES -> DBReader.getEpisodes(page * pageSize, pageSize,
                                 new FeedItemFilter(UserPreferences.getPrefFilterAllEpisodes()),
                                 UserPreferences.getAllEpisodesSortOrder());
+                        case MEDIA_ID_INBOX -> DBReader.getEpisodes(page * pageSize, pageSize,
+                                new FeedItemFilter(FeedItemFilter.NEW), UserPreferences.getInboxSortedOrder());
                         default -> throw new IllegalArgumentException("Unknown parentId: " + parentId);
                     };
                 })
@@ -577,6 +624,12 @@ public class MediaLibrarySessionCallback implements MediaLibraryService.MediaLib
                 int numEpisodes = DBReader.getTotalEpisodeCount(new FeedItemFilter());
                 return MediaItemAdapter.from(context, MEDIA_ID_EPISODES,
                         context.getString(R.string.episodes_label), R.drawable.ic_feed_black,
+                        context.getResources().getQuantityString(R.plurals.num_episodes, numEpisodes, numEpisodes));
+            }
+            case MEDIA_ID_INBOX: {
+                int numEpisodes = DBReader.getTotalEpisodeCount(new FeedItemFilter(FeedItemFilter.NEW));
+                return MediaItemAdapter.from(context, MEDIA_ID_INBOX,
+                        context.getString(R.string.inbox_label), R.drawable.ic_inbox_black,
                         context.getResources().getQuantityString(R.plurals.num_episodes, numEpisodes, numEpisodes));
             }
             case MEDIA_ID_SUBSCRIPTIONS:
