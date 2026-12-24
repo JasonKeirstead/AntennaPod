@@ -268,6 +268,9 @@ public class Media3PlaybackService extends MediaLibraryService {
         androidAutoConnectionObserver = connectionState -> {
             androidAutoConnected = connectionState == CarConnection.CONNECTION_TYPE_PROJECTION;
             sessionCallback.refreshNotification(mediaSession);
+            if (androidAutoConnected) {
+                loadCurrentMediaWhileCasting();
+            }
         };
         androidAutoConnectionState.observeForever(androidAutoConnectionObserver);
         if (isCasting()) {
@@ -289,7 +292,8 @@ public class Media3PlaybackService extends MediaLibraryService {
             return;
         }
         PlaybackController.bindToMedia3Service(this, controller -> {
-            if (player.getCurrentMediaItem() != null || exoPlayer.getMediaItemCount() > 0 || !isCasting()) {
+            if (player.getCurrentMediaItem() != null || exoPlayer.getMediaItemCount() > 0
+                    || (!isCasting() && !androidAutoConnected)) {
                 return;
             }
             controller.setPlayWhenReady(false);
