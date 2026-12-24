@@ -311,21 +311,22 @@ public class Media3PlaybackService extends MediaLibraryService {
         }
         mediaLoaderDisposable = Maybe.fromCallable(() -> {
             FeedMedia media = DBReader.getFeedMedia(mediaId);
-            if (media != null) {
-                ChapterUtils.loadChapters(media, this, false);
+            if (media == null) {
+                return null;
             }
-            return media;
+            ChapterUtils.loadChapters(media, this, false);
+            return new Pair<>(media, MediaItemAdapter.fromPlayable(this, media, false));
         })
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
-                .subscribe(media -> {
+                .subscribe(pair -> {
+                    final FeedMedia media = pair.first;
                     if (player == null || player.getCurrentMediaItem() != null || confirmStreamingIfNeeded(media)) {
                         return;
                     }
                     switchToPlayable(media);
                     player.setPlayWhenReady(false);
-                    player.setMediaItem(MediaItemAdapter.fromPlayable(this, media, false),
-                            SkipUtils.skipIntroIfNecessary(this, media));
+                    player.setMediaItem(pair.second, SkipUtils.skipIntroIfNecessary(this, media));
                     player.prepare();
                 }, error -> Log.e(TAG, "Failed to load last played media", error));
     }
