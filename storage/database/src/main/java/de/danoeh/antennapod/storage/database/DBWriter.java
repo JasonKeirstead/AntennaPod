@@ -719,7 +719,9 @@ public class DBWriter {
         Map<Long, Integer> episodesPerPodcast = new HashMap<>();
         List<FeedItem> episodesOverLimit = new ArrayList<>();
         for (FeedItem item : items) {
-            int count = episodesPerPodcast.merge(item.getFeedId(), 1, Integer::sum);
+            Integer previousCount = episodesPerPodcast.get(item.getFeedId());
+            int count = previousCount == null ? 1 : previousCount + 1;
+            episodesPerPodcast.put(item.getFeedId(), count);
             if (count > limit && !(item.hasMedia()
                     && item.getMedia().getId() == PlaybackPreferences.getCurrentlyPlayingFeedMediaId())) {
                 episodesOverLimit.add(item);

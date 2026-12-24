@@ -220,7 +220,11 @@ public abstract class FeedDatabaseWriter {
 
         // We need to add to queue after items are saved to database
         DBWriter.addQueueItem(context, itemsToAddToQueue.toArray(new FeedItem[0]));
-        DBWriter.removeEpisodesOverPodcastLimit(context, UserPreferences.getEpisodesPerPodcastLimit());
+        try {
+            DBWriter.removeEpisodesOverPodcastLimit(context, UserPreferences.getEpisodesPerPodcastLimit()).get();
+        } catch (InterruptedException | ExecutionException e) {
+            e.printStackTrace();
+        }
 
         adapter.close();
 

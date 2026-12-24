@@ -269,7 +269,7 @@ public class Media3PlaybackService extends MediaLibraryService {
             androidAutoConnected = connectionState == CarConnection.CONNECTION_TYPE_PROJECTION;
             sessionCallback.refreshNotification(mediaSession);
             if (androidAutoConnected) {
-                loadCurrentMediaWhileCasting();
+                loadLastPlayedMediaForAndroidAuto();
             }
         };
         androidAutoConnectionState.observeForever(androidAutoConnectionObserver);
@@ -292,14 +292,42 @@ public class Media3PlaybackService extends MediaLibraryService {
             return;
         }
         PlaybackController.bindToMedia3Service(this, controller -> {
-            if (player.getCurrentMediaItem() != null || exoPlayer.getMediaItemCount() > 0
-                    || (!isCasting() && !androidAutoConnected)) {
+            if (player.getCurrentMediaItem() != null || exoPlayer.getMediaItemCount() > 0 || !isCasting()) {
                 return;
             }
             controller.setPlayWhenReady(false);
             controller.setMediaItem(MediaItemAdapter.fromMediaIdStub(mediaId));
             controller.prepare();
         });
+    }
+
+    private void loadLastPlayedMediaForAndroidAuto() {
+        long mediaId = PlaybackPreferences.getCurrentlyPlayingFeedMediaId();
+        if (mediaId == PlaybackPreferences.NO_MEDIA_PLAYING || player.getCurrentMediaItem() != null || isCasting()) {
+            return;
+        }
+        if (mediaLoaderDisposable != null) {
+            mediaLoaderDisposable.dispose();
+        }
+        mediaLoaderDisposable = Maybe.fromCallable(() -> {
+            FeedMedia media = DBReader.getFeedMedia(mediaId);
+            if (media != null) {
+                ChapterUtils.loadChapters(media, this, false);
+            }
+            return media;
+        })
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(media -> {
+                    if (player == null || player.getCurrentMediaItem() != null || confirmStreamingIfNeeded(media)) {
+                        return;
+                    }
+                    switchToPlayable(media);
+                    player.setPlayWhenReady(false);
+                    player.setMediaItem(MediaItemAdapter.fromPlayable(this, media, false),
+                            SkipUtils.skipIntroIfNecessary(this, media));
+                    player.prepare();
+                }, error -> Log.e(TAG, "Failed to load last played media", error));
     }
 
     /**
